@@ -417,7 +417,25 @@ DataTables 插件（`FixedColumns`）会在表格左侧生成**主表的克隆�
 - 说明：窗口原生滚动条不属于页面可截取内容，选区宽度以 `clientWidth/scrollWidth` 为上限；
   如果要把滚动条区域也计入，需要改为覆盖滚动条并接受成图右侧空白，不建议。
 
+### 追加修复：window 可滚动时优先整窗
+
+上面的 `contentW` 夹紧只解决“原生滚动条 14px”的小回缩。真实反馈的截图/GIF 里回缩达到 **300px 以上**，
+阴影部分是主内容区之外的右侧栏：
+
+- 页面窗口本身可滚动，但 `findScroller()` 命中了较窄的主内容/内部滚动容器（`contentW` 约 1480–1633px）；
+- 选区被夹到该容器宽度，窗口右侧的 About/侧栏进入阴影，看起来像“整窗选区被截断”。
+
+修复：新增 `windowCanScrollVertically()` 和 `makePreferredScroller()`。
+window 可纵向滚动时直接以 window 为 scroller；只有 window 不可滚（固定外壳 + `body{overflow:hidden}` 的后台页）
+才回退 `findScroller()` 的内部容器。现有 `demo-page`、`perfect-scrollbar`、`capture-engine` 的 window
+均不可滚，仍走内部容器。
+
+验证：`test/window-preference.html` PASS：光标在内部 `#inner` 上开始拖拽，容器仍为 `window`，
+选区宽度 1608px（内部容器 685px），`window.scrollY` 正常增长。
+
 ### 已知取舍
 
 - 原生滚动条区域不可被选入截图；选区右边缘停在内容边界（页面可视区的右侧内边缘）。
+- window 可滚动时优先整窗；如果页面是“window 不滚动、多个独立分栏各自滚动”的布局，
+  选区仍以光标所在滚动面板为边界，整窗合成需要单独设计。
 - 如果后续需要在“整个窗口含滚动条”语义下截图，应单独设计窗口级合成，而不是放宽 `contentW`。

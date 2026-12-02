@@ -302,6 +302,22 @@
     return null;
   }
 
+  // 页面本身可纵向滚动时优先用 window：否则在「主内容区 + 右侧栏 / 分栏预览」
+  // 页面上，findScroller 会选中较窄的主内容容器，整窗选区被 contentW 截断，
+  // 右侧栏区域变成截图外的阴影。固定外壳 + 内部滚动的页面通常把 body 设为
+  // overflow:hidden（window 不可滚），仍会走 findScroller。
+  function windowCanScrollVertically() {
+    const se = document.scrollingElement || document.documentElement;
+    if (!se) return false;
+    const overflowY = getComputedStyle(se).overflowY;
+    if (overflowY === 'hidden' || overflowY === 'clip') return false;
+    return se.scrollHeight > se.clientHeight + 1;
+  }
+
+  function makePreferredScroller(node) {
+    return makeScroller(windowCanScrollVertically() ? null : findScroller(node));
+  }
+
   // ---------- 覆盖层 ----------
   function buildOverlay() {
     host = document.createElement('div');
@@ -404,7 +420,7 @@
     e.preventDefault();
     e.stopPropagation();
 
-    state.scroller = makeScroller(findScroller(elementUnderPoint(e.clientX, e.clientY)));
+    state.scroller = makePreferredScroller(elementUnderPoint(e.clientX, e.clientY));
     state.dragOriginalScroll = { x: state.scroller.scrollLeft, y: state.scroller.scrollTop };
     state.vb = state.scroller.viewBox();
     state.startContent = { x: contentX(e.clientX), y: contentY(e.clientY) };
@@ -571,7 +587,7 @@
 
     const sc = state.dragging && state.scroller
       ? state.scroller
-      : makeScroller(findScroller(elementUnderPoint(e.clientX, e.clientY)));
+      : makePreferredScroller(elementUnderPoint(e.clientX, e.clientY));
     if (!sc) return;
     const nx = clamp(sc.scrollLeft + d.dx, 0, sc.maxX);
     const ny = clamp(sc.scrollTop + d.dy, 0, sc.maxY);
