@@ -14,8 +14,26 @@
 (() => {
   'use strict';
 
-  if (window.__SCROLLSHOT_INJECTED__) return;
-  window.__SCROLLSHOT_INJECTED__ = true;
+  // 内容脚本在已打开标签页里会跨“扩展重载”继续存活。用构建号区分版本，
+  // 避免 chrome://extensions 重载后实际仍运行旧闭包（表现为“代码改了但行为没变”）。
+  const BUILD_ID = '2026-12-02.3-window-priority';
+  const injectedBuild = window.__SCROLLSHOT_INJECTED__;
+  if (injectedBuild === BUILD_ID) return;
+  if (injectedBuild) {
+    // 带 instanceToken 的版本可以在不刷新页面的情况下热替换：旧实例会先清理，
+    // 旧 runtime 监听器随后因 token 不匹配而忽略 START，避免两个覆盖层并存。
+    if (typeof injectedBuild === 'string' && window.__scrollshotInstanceToken) {
+      try { if (typeof window.__scrollshotStop === 'function') window.__scrollshotStop(); } catch (err) { /* 忽略 */ }
+    } else {
+      // 旧版只写了 boolean 标记，且旧监听器无法移除；必须刷新页面一次才能升级。
+      window.__SCROLLSHOT_NEEDS_REFRESH__ = true;
+      console.warn('[scrollshot] 检测到旧版内容脚本，请刷新当前页面后重试');
+      return;
+    }
+  }
+  window.__SCROLLSHOT_INJECTED__ = BUILD_ID;
+  const instanceToken = {};
+  window.__scrollshotInstanceToken = instanceToken;
 
   // 测试页即使运行在带有 chrome 对象的环境中，也必须显式进入无真实截图模式。
   const IS_TEST = window.__CAPTURE_TEST__ === true || typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.id;
@@ -322,6 +340,7 @@
   function buildOverlay() {
     host = document.createElement('div');
     host.id = '__scrollshot-host__';
+    host.dataset.ssBuild = BUILD_ID;
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;';
     root = host.attachShadow({ mode: 'open' });
 
@@ -1359,6 +1378,7 @@
     if (!host) return null;
     return {
       active: true,
+      build: BUILD_ID,
       dragging: state.dragging,
       resultMode: state.resultMode,
       axis: state.axis,
@@ -1380,6 +1400,8 @@
     else boot();
   } else {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+      // 热升级后旧闭包仍在，必须让它忽略后续 START/下载消息。
+      if (window.__scrollshotInstanceToken !== instanceToken) return false;
       if (msg && (msg.type === 'DOWNLOAD_STARTED' || msg.type === 'DOWNLOAD_COMPLETE' || msg.type === 'DOWNLOAD_ERROR')) {
         if (state.download) updateDownloadStatus(msg, state.download.requestId, els && els.result && els.result.querySelector('#rr-msg'));
         return false;

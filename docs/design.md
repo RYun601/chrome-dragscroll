@@ -439,3 +439,38 @@ window 可纵向滚动时直接以 window 为 scroller；只有 window 不可滚
 - window 可滚动时优先整窗；如果页面是“window 不滚动、多个独立分栏各自滚动”的布局，
   选区仍以光标所在滚动面板为边界，整窗合成需要单独设计。
 - 如果后续需要在“整个窗口含滚动条”语义下截图，应单独设计窗口级合成，而不是放宽 `contentW`。
+
+## 2026-12-02 扩展重载后旧内容脚本仍存活（构建号与热升级）
+
+### 现象
+
+代码已修改并推送，但用户在 `chrome://extensions/` 重载扩展后，行为仍像旧版。
+
+### 根因
+
+Chrome 的已打开标签页会保留扩展注入的旧 content script 闭包。旧版开头是：
+
+```js
+if (window.__SCROLLSHOT_INJECTED__) return;
+window.__SCROLLSHOT_INJECTED__ = true;
+```
+
+重载扩展后再次执行新文件，会直接 return；随后后台发送的 `START` 仍由旧 runtime 监听器处理。
+所以“扩展已重载”不等于“当前标签页已加载新脚本”。
+
+### 修复
+
+- 引入 `BUILD_ID = '2026-12-02.3-window-priority'`，`__SCROLLSHOT_INJECTED__` 从 boolean 改为构建号；
+- 覆盖层宿主增加 `data-ss-build`，`__scrollshotDebug()` 增加 `build`，便于确认当前实际运行的构建；
+- 带 `instanceToken` 的版本支持热升级：旧实例先 `__scrollshotStop()`，再替换 token；旧 runtime 监听器检查 token 后忽略后续消息，避免双覆盖层；
+- 历史 boolean 版本无法安全移除旧监听器，检测到后设置 `window.__SCROLLSHOT_NEEDS_REFRESH__ = true` 并在控制台提示刷新页面；
+- `manifest.json` 版本提升到 `0.1.4`；README 增加“更新扩展后刷新目标页面”的说明。
+
+### 验证
+
+- 空白页注入当前脚本：`__SCROLLSHOT_INJECTED__`、宿主 `data-ss-build`、debug.build 均为当前构建，宿主数量 1；
+- 同页注入下一个构建号：旧实例清理、新实例接管，宿主数量仍为 1；
+- 先注入历史 boolean 版本再注入当前版本：`needsRefresh=true`，不会生成第二个宿主；
+- GitHub 仓库页 1920×1080 等效视口复现：容器 `window`，live 宽度 1727，向下自动滚动后宽度始终 1727，`drag-end.rect.w=1727`；
+- `window-preference`、`selection-clamp`、`selection-width/height`、`capture-cancel`、`capture-budget` 回归页 PASS；
+- `node --test test/reliability-contract.test.js` 12/12 通过。
