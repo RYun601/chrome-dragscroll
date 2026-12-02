@@ -3,7 +3,8 @@
  *
  * 核心能力：
  *  1. 当前屏内拖拽框选（调整选区宽高）
- *  2. 拖到视口/滚动容器边缘 → 自动滚动（上下左右四向），选区在文档坐标系中持续增长
+ *  2. 拖到视口/滚动容器边缘 → 自动滚动（上下左右四向），选区在文档坐标系中持续增长；
+ *     拖动中也可直接用鼠标滚轮手动滚动，不必先拖到边缘
  *  3. 容器感知：自动识别光标下真实的可滚动元素（任意嵌套 div），找不到则回退 window 滚动
  *  4. 释放后按「滚动 + 截屏 + 拼接」生成跨屏长图
  *
@@ -212,7 +213,10 @@
         isWindow: true,
         get scrollLeft() { return window.scrollX || se().scrollLeft; },
         get scrollTop() { return window.scrollY || se().scrollTop; },
-        setScroll(x, y) { window.scrollTo(x, y); },
+        // 后台模板常把 :root 设为 scroll-behavior:smooth。若这里用
+        // window.scrollTo(x, y)，逐帧调用会不断重启平滑动画，实际滚动速度
+        // 只有设置值的几十分之一，表现为抖动/卡在中间。必须显式 instant。
+        setScroll(x, y) { window.scrollTo({ left: x, top: y, behavior: 'instant' }); },
         get clientW() { return document.documentElement.clientWidth; },
         get clientH() { return document.documentElement.clientHeight; },
         get maxX() { return Math.max(0, se().scrollWidth - this.clientW); },
@@ -227,7 +231,9 @@
       el,
       get scrollLeft() { return el.scrollLeft; },
       get scrollTop() { return el.scrollTop; },
-      setScroll(x, y) { el.scrollLeft = x; el.scrollTop = y; },
+      // 元素滚动同样可能被 scroll-behavior:smooth 接管；显式 instant 保证
+      // 自动滚动和滚轮滚动都即时生效。
+      setScroll(x, y) { el.scrollTo({ left: x, top: y, behavior: 'instant' }); },
       get clientW() { return el.clientWidth; },
       get clientH() { return el.clientHeight; },
       get maxX() { return Math.max(0, el.scrollWidth - el.clientWidth); },
@@ -404,7 +410,7 @@
 
     els.badge.style.display = 'flex';
     els.size.textContent = '0 × 0';
-    els.hint.textContent = '拖到边缘自动滚动 · Esc 取消';
+    els.hint.textContent = '拖到边缘或滚动鼠标滚轮 · Esc 取消';
     updateSelection();
     state.lastTs = 0;
     state.rafId = requestAnimationFrame(tick);
@@ -533,7 +539,49 @@
     else if (dir.y < 0) hint += '↑ 向上滚动中 ';
     if (dir.x > 0) hint += '→ 向右滚动中 ';
     else if (dir.x < 0) hint += '← 向左滚动中 ';
-    els.hint.textContent = hint || '拖到边缘自动滚动 · Esc 取消';
+    els.hint.textContent = hint || '拖到边缘或滚动鼠标滚轮 · Esc 取消';
+  }
+
+  // 鼠标滚轮：选择模式下手动滚动页面/容器；拖动中滚动会同步延伸选区，
+  // 不再必须把光标拖到屏幕底部才能向下滚动。
+  function wheelDelta(e) {
+    const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? Math.max(1, window.innerHeight) : 1);
+    let dx = e.deltaX * unit;
+    let dy = e.deltaY * unit;
+    // Shift + 滚轮在部分平台只产生 deltaY，按横向滚动处理。
+    if (e.shiftKey && dx === 0) { dx = dy; dy = 0; }
+    return { dx, dy };
+  }
+
+  function onWheel(e) {
+    // 覆盖层在最上层：无论是否滚动都要拦住页面原生滚动，避免和手动滚动叠加。
+    e.preventDefault();
+    e.stopPropagation();
+    if (state.resultMode || state.capturing) return;
+    const d = wheelDelta(e);
+    if (!d.dx && !d.dy) return;
+
+    const sc = state.dragging && state.scroller
+      ? state.scroller
+      : makeScroller(findScroller(elementUnderPoint(e.clientX, e.clientY)));
+    if (!sc) return;
+    const nx = clamp(sc.scrollLeft + d.dx, 0, sc.maxX);
+    const ny = clamp(sc.scrollTop + d.dy, 0, sc.maxY);
+    if (nx === sc.scrollLeft && ny === sc.scrollTop) return;
+    sc.setScroll(nx, ny);
+
+    if (state.dragging && state.scroller && state.lastMouse) {
+      // 滚轮是显式输入：清掉边缘自动滚动的当前方向，避免光标停在边缘时
+      // 两者同时滚动、互相打架；下一次 pointermove 会重新计算边缘方向。
+      state.autoScrollDir = { x: 0, y: 0 };
+      const prefix = state.axis === 'v' ? '纵向长图 · ' : (state.axis === 'h' ? '横向长图 · ' : '');
+      if (els && els.hint) els.hint.textContent = prefix + '滚轮滚动中 · Esc 取消';
+      // 鼠标位置不变、内容滚动了：选区终点要换算到滚动后的内容坐标。
+      state.lastMouse = { x: e.clientX, y: e.clientY };
+      state.curContent.x = contentX(state.lastMouse.x);
+      state.curContent.y = contentY(state.lastMouse.y);
+      updateSelection();
+    }
   }
 
   function updateSelection() {
@@ -579,7 +627,6 @@
   async function runCapture(session, rect) {
     if (!isSessionCurrent(session)) return;
     const sc = session.scroller;
-    session.hiddenElements = settings.hideFixed ? hideFixedElements(sc, rect) : [];
 
     // 截图期间：透明化覆盖层暗色蒙层 + 隐藏选区框（含 9999px 投影）与浮标。
     // 否则每块瓦片都会带上暗色蒙层（整体偏色）与选区阴影（行间亮度不一致），
@@ -696,6 +743,13 @@
         if (!drawn) return null;
       }
       if (!(await waitForSession(session, 30))) return null;
+
+      // 固定/悬浮元素只保留在首块瓦片：后续瓦片再隐藏，避免侧栏/顶栏每隔一屏重复。
+      // 单块瓦片不存在重复问题，不能隐藏，否则整窗口截图会丢失侧栏/顶栏。
+      if (tiles.length > 1 && settings.hideFixed) {
+        session.hiddenElements = hideFixedElements(sc, R);
+        logEvent({ ev: 'fixed-hidden', count: session.hiddenElements.length });
+      }
 
       // 捕获单个后续瓦片并绘制到 canvas；取消时返回 null。
       const captureTile = async (t, isRetry) => {
@@ -1213,7 +1267,7 @@
     els.layer.addEventListener('pointercancel', (e) => {
       if (state.dragging) teardown();
     });
-    els.layer.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+    els.layer.addEventListener('wheel', onWheel, { passive: false });
     els.layer.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('pagehide', onPageHide);
