@@ -43,7 +43,7 @@
 - 滚动容器抽象：`window` 与元素两种 scroller 统一接口（`scrollLeft/Top`、`maxX/Y`、`viewBox`）。
 - 选区坐标模型：文档坐标 = 视口坐标 + 容器滚动偏移；自动滚动时在 rAF 里累加，选区随内容增长。
 - 拼合：按容器 client 尺寸分块滚动并 `chrome.tabs.captureVisibleTab`，按设备像素比裁剪后画到目标 canvas。
-- 固定/悬浮元素：截图时对与容器视框重叠的 `fixed/sticky` 元素临时 `visibility:hidden`，完成后恢复，避免长图里重复出现页头/悬浮按钮。
+- 固定/悬浮元素：**首块瓦片保留**与容器视框重叠的 `fixed/sticky` 元素（侧栏/顶栏至少出现一次），从第二块瓦片起临时 `visibility:hidden`，完成后恢复；单块瓦片不隐藏。这样既避免长图里重复出现页头/侧栏，也不会让整窗口截图丢失导航。
 - **产出**：保存 PNG（`chrome.downloads`）+ 复制剪贴板（`navigator.clipboard` + `ClipboardItem`），**默认手动**：截图完成后在结果面板点按钮才保存/复制，不自动弹窗；「复制」仅在安全上下文（HTTPS/localhost）时显示。
 
 ### 截图捕获阶段的坑（2026-08-11 修复）
@@ -318,3 +318,66 @@ DataTables 插件（`FixedColumns`）会在表格左侧生成**主表的克隆�
 - 复制在同样条件下显示「已复制到剪贴板 ✓」，弹窗自校验剪贴板为 `image/png` 250×3125（与截图尺寸一致）；
 - `test/*.html` 六个测试页回归通过（三按钮齐全、测试模式提示正确）；
 - `node --test test/reliability-contract.test.js` 12/12 通过；`node --check` 三个 JS 文件通过。
+
+## 2026-12-02 滚轮手动滚动、smooth 抖动与固定元素首屏保留
+
+### 现象
+
+真实后台页 `http://adm.hy.cn/home`（左侧固定侧栏 + sticky 顶栏，window 滚动）：
+
+1. 拖拽到边缘后页面只以约 9–22px/s 前进（视频中选区高度 6 秒仅增长约 134px），同时伴随顿挫/抖动，无法快速滚到底；
+2. 框选整个窗口生成的 2495×1629 长图，左侧约 300px、顶部约 80px 是空白，侧栏和顶栏消失；
+3. 用户希望不依赖“拖到屏幕底部”，而是用鼠标滚轮手动控制上下滚动。
+
+### 根因
+
+1. **平滑滚动被逐帧重启**：该后台主题的 `app.min.css` / `app.css:213-217` 设置了
+   `@media (prefers-reduced-motion: no-preference) { :root { scroll-behavior: smooth; } }`。
+   `content.js` 的 `tick()` 每帧调用 `sc.setScroll()`，window 分支最终是 `window.scrollTo(x, y)`；
+   smooth 下每次调用都会重启平滑动画，scrollTop 每 2–3 帧才前进几像素，远低于设置值。
+2. **固定元素在第一块瓦片前就被隐藏**：`hideFixedElements()` 把所有与容器视框重叠的
+   `fixed/sticky` 元素设为 `visibility:hidden`，而 `runCapture()` 在首块瓦片截图前就调用了它；
+   该页 `.sidenav-menu` 是 `position:fixed`（240px），`.app-topbar` 是 `position:sticky`（65px），
+   所以首块瓦片也是空白，成图正好留出侧栏/顶栏尺寸的空带。
+3. 原覆盖层对 wheel 只做 `preventDefault()`，滚轮完全不可用。
+
+### 修复
+
+1. **显式即时滚动**：`makeScroller()` 的 window 与元素两个 `setScroll` 都改为
+   `scrollTo({ left, top, behavior: 'instant' })`。`instant` 会绕过 CSS 的 smooth，
+   不再需要提前改/恢复 `scroll-behavior`。捕获阶段的 `setInstantScroll()` 继续保留作双保险。
+2. **滚轮手动滚动**：新增 `onWheel()`，替换原来只 `preventDefault` 的 wheel 监听。
+   - 拖动中使用按下时确定的 scroller；未拖动时按光标位置识别 scroller；都找不到回退 window。
+   - 用 `deltaMode` 归一化 px，支持 Shift+滚轮横向；立即 `setScroll` 后把选区终点换算到新的内容坐标。
+   - 始终 `preventDefault + stopPropagation`，避免页面原生滚轮/自定义 wheel 处理叠加。
+   - 保留原有“拖到边缘自动滚动”；滚轮发生时清空 `autoScrollDir`，避免光标停在边缘时两者互相打架，
+     下一次 `pointermove` 会重新计算边缘方向。
+3. **固定元素首屏保留**：`hideFixedElements()` 从 `runCapture()` 移到 `captureRegion()` 首块瓦片绘制完成之后；
+   仅当 `tiles.length > 1 && settings.hideFixed` 时隐藏，单块瓦片不隐藏。隐藏列表仍由
+   `cleanupCaptureSession()` 恢复，取消/报错也会恢复。
+4. 设置文案改为「长图中只保留首屏固定元素」；README 增加滚轮用法、固定元素取舍和兼容性说明。
+5. 新增回归页：
+   - `test/wheel-scroll.html`：`:root{scroll-behavior:smooth}` + 长页面，验证滚轮和边缘自动滚动速度；
+   - `test/fixed-elements.html`：固定侧栏 240px + sticky 顶栏 65px，记录 visibility 变化，
+     验证多屏首屏保留、后续隐藏、结束恢复；单屏不隐藏。
+
+### 验证记录（2026-12-02，本机 Chrome 158 / ego-browser）
+
+- 最小复现（800px/s，2 秒）：`:root` smooth 时只推进 **527px**；inline auto 为 **1497px**；
+  `window.scrollTo({ behavior: 'instant' })` 为 **1575px**（理论 1600px）；元素容器同场景为 **1585px**。
+- `test/wheel-scroll.html`：拖到底边 1 秒推进 **778px**（设置 800px/s）；滚轮 420px 后
+  `scrollTop` 从 0→420，选区高度 200→620；松开后结果面板正常。
+  光标停在底边时向上滚 300px，`scrollTop` 立即回落且随后 500ms 不再被边缘自动滚动拉走。
+- `test/demo-page.html`：拖动中滚轮 300px，`#scroller.scrollTop` 0→300，选区高度 100→400；
+  松开后滚动位置恢复 0。
+- `test/fixed-elements.html`：多屏选区事件顺序 `drag-end → capture-start → fixed-hidden → capture-done`，
+  visibility 日志 `visible → hidden → visible`；单屏选区无 `fixed-hidden`，保持 `visible`。
+- `node --check content/content.js`、`node --check background.js`、`node --check options.js` 通过；
+  `node --test test/reliability-contract.test.js` 12/12 通过。
+- 待用户复核：`adm.hy.cn` 需短信验证码，无法在本机登录；真实扩展的 `captureVisibleTab` 长图需在已登录 Chrome 中复验。
+
+### 已知取舍
+
+固定侧栏在长图中只出现在首屏；页面为侧栏预留的 240px 列在后续瓦片中仍是页面背景空白。
+如果用户希望完全去掉这列空白，可从内容区开始框选，或后续增加“裁剪到内容区 / 填充侧栏背景”的选项；
+不建议为了填满而重复导航内容。

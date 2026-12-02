@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>固定侧栏/顶栏首屏保留回归测试页</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f5f6f8; }
+  /* 复刻后台固定外壳：侧栏 fixed、顶栏 sticky、window 滚动 */
+  #sidebar { position: fixed; z-index: 5; left: 0; top: 0; bottom: 0; width: 240px;
+    background: #fff; border-right: 1px solid #e5e7eb; padding: 18px; }
+  #sidebar h3 { margin: 0 0 14px; font-size: 15px; color: #111827; }
+  #sidebar .nav { list-style: none; padding: 0; margin: 0; font-size: 13px; color: #4b5563; }
+  #sidebar .nav li { padding: 9px 10px; border-radius: 6px; margin-bottom: 4px; }
+  #sidebar .nav li.active { background: #e8f1ff; color: #2563eb; font-weight: 600; }
+  #topbar { position: sticky; z-index: 4; top: 0; margin-left: 240px; height: 65px;
+    background: #fff; border-bottom: 1px solid #e5e7eb; display: flex; align-items: center;
+    justify-content: space-between; padding: 0 22px; font-size: 14px; }
+  #content { margin-left: 240px; padding: 20px; }
+  .row { border-bottom: 1px solid #e5e7eb; padding: 18px 14px; font-size: 14px; background: #fff; }
+  .row:nth-child(odd) { background: #fafbfc; }
+  .row b { color: #3d7bff; }
+  #readout { position: fixed; right: 14px; top: 88px; z-index: 10; width: 340px;
+    padding: 10px 12px; border-radius: 10px; background: rgba(17, 24, 39, .9);
+    color: #fff; font: 12px/1.6 ui-monospace, Consolas, monospace; pointer-events: none; }
+  #readout .ok { color: #86efac; }
+  #readout .warn { color: #fde68a; }
+</style>
+</head>
+<body>
+  <aside id="sidebar">
+    <h3>固定侧栏</h3>
+    <ul class="nav">
+      <li class="active">首页</li>
+      <li>会议管理</li>
+      <li>讲者管理</li>
+      <li>参会人员</li>
+      <li>素材管理</li>
+      <li>运行日志</li>
+    </ul>
+  </aside>
+  <header id="topbar">
+    <span>固定顶栏 — 首屏应保留</span>
+    <span>系统管理员</span>
+  </header>
+  <main id="content">
+    <div id="rows"></div>
+  </main>
+  <div id="readout">等待引擎启动…</div>
+
+  <script>
+    const rows = document.getElementById('rows');
+    let html = '';
+    for (let i = 1; i <= 260; i++) {
+      html += '<div class="row"><b>第 ' + i + ' 行</b> — 固定侧栏/顶栏首屏保留测试。' +
+        '拖出超过一屏的选区：首屏截图应包含侧栏和顶栏；后续瓦片隐藏，结束后恢复。</div>';
+    }
+    rows.innerHTML = html;
+  </script>
+
+  <script>
+    // 记录侧栏/顶栏 visibility 变化，用于人工或自动化核对：
+    // 多屏选区应出现 hidden → visible；单屏选区不应出现 hidden。
+    window.__fixedVisibilityLog = [];
+    const sidebar = document.getElementById('sidebar');
+    const topbar = document.getElementById('topbar');
+    function logVisibility(reason) {
+      const item = {
+        t: Date.now(),
+        reason,
+        sidebar: getComputedStyle(sidebar).visibility,
+        topbar: getComputedStyle(topbar).visibility,
+      };
+      const last = window.__fixedVisibilityLog[window.__fixedVisibilityLog.length - 1];
+      if (last && last.sidebar === item.sidebar && last.topbar === item.topbar) return;
+      window.__fixedVisibilityLog.push(item);
+    }
+    const observer = new MutationObserver(() => logVisibility('mutation'));
+    observer.observe(sidebar, { attributes: true, attributeFilter: ['style', 'class'] });
+    observer.observe(topbar, { attributes: true, attributeFilter: ['style', 'class'] });
+    logVisibility('initial');
+
+    const readout = document.getElementById('readout');
+    setInterval(() => {
+      const dbg = typeof window.__scrollshotDebug === 'function' ? window.__scrollshotDebug() : null;
+      const events = (window.__scrollshotEvents || []).map((e) => e.ev);
+      const hidden = window.__fixedVisibilityLog.filter((e) => e.sidebar === 'hidden' || e.topbar === 'hidden').length;
+      readout.innerHTML = dbg
+        ? '选区: ' + dbg.selW + ' × ' + dbg.selH + '（拖动中: ' + dbg.dragging + '）<br>' +
+          '事件: ' + (events.slice(-4).join(' → ') || '—') + '<br>' +
+          '隐藏记录: <span class="' + (hidden ? 'warn' : 'ok') + '">' + hidden + '</span> 次<br>' +
+          '多屏应出现 hidden；结束后应恢复 visible。'
+        : '等待引擎启动…';
+    }, 100);
+  </script>
+
+  <script>window.__CAPTURE_TEST__ = true;</script>
+  <script src="../content/content.js"></script>
+</body>
+</html>

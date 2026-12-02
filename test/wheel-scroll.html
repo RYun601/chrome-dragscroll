@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>滚轮/平滑滚动回归测试页</title>
+<style>
+  /* 复刻 adm.hy.cn 后台主题：:root 平滑滚动。扩展必须用 instant 绕过它。 */
+  @media (prefers-reduced-motion: no-preference) {
+    :root { scroll-behavior: smooth; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #f5f6f8; }
+  .bar { position: sticky; top: 0; z-index: 3; height: 56px; background: #fff;
+    border-bottom: 1px solid #e5e7eb; display: flex; align-items: center; padding: 0 18px;
+    font-size: 14px; font-weight: 600; color: #1f2937; }
+  .bar small { font-weight: 400; color: #6b7280; margin-left: 12px; }
+  .row { border-bottom: 1px solid #e5e7eb; padding: 18px 22px; font-size: 14px; background: #fff; }
+  .row:nth-child(odd) { background: #fafbfc; }
+  .row b { color: #3d7bff; }
+  #readout { position: fixed; right: 14px; top: 72px; z-index: 10; width: 290px;
+    padding: 10px 12px; border-radius: 10px; background: rgba(17, 24, 39, .88); color: #fff;
+    font: 12px/1.6 ui-monospace, Consolas, monospace; pointer-events: none; }
+  #readout .ok { color: #86efac; }
+  #readout .warn { color: #fde68a; }
+</style>
+</head>
+<body>
+  <div class="bar">滚轮 / 平滑滚动回归测试 <small>按住左键拖动后：滚轮可滚动；拖到底边 1 秒应推进约 800px，而不是几十 px</small></div>
+  <div id="readout">等待引擎启动…</div>
+  <div id="rows"></div>
+
+  <script>
+    const rows = document.getElementById('rows');
+    let html = '';
+    for (let i = 1; i <= 320; i++) {
+      html += '<div class="row"><b>第 ' + i + ' 行</b> — 用于验证滚轮手动滚动和 :root{scroll-behavior:smooth} 下的自动滚动速度。' +
+        '这一行需要足够长，保证页面高度超过一屏。</div>';
+    }
+    rows.innerHTML = html;
+  </script>
+
+  <script>
+    // 便于人工/自动化读取当前状态；不参与扩展逻辑。
+    const readout = document.getElementById('readout');
+    let lastWheelY = null;
+    window.__wheelScrollProbe = { reads: [] };
+    setInterval(() => {
+      const dbg = typeof window.__scrollshotDebug === 'function' ? window.__scrollshotDebug() : null;
+      if (!dbg) { readout.textContent = '等待引擎启动…'; return; }
+      if (lastWheelY === null) lastWheelY = dbg.scrollTop;
+      const delta = dbg.scrollTop - lastWheelY;
+      lastWheelY = dbg.scrollTop;
+      window.__wheelScrollProbe.reads.push({ t: Date.now(), scrollTop: dbg.scrollTop, selH: dbg.selH });
+      if (window.__wheelScrollProbe.reads.length > 300) window.__wheelScrollProbe.reads.shift();
+      readout.innerHTML =
+        'scrollTop: <span class="ok">' + dbg.scrollTop + '</span> / maxY ' + dbg.maxY + '<br>' +
+        '选区: ' + dbg.selW + ' × ' + dbg.selH + '（拖动中: ' + dbg.dragging + '）<br>' +
+        '最近 100ms 滚动: <span class="warn">' + (delta > 0 ? '+' + delta : delta) + ' px</span><br>' +
+        '滚轮后应立即变化；拖到底边应约 80px/100ms。';
+    }, 100);
+  </script>
+
+  <script>window.__CAPTURE_TEST__ = true;</script>
+  <script src="../content/content.js"></script>
+</body>
+</html>
