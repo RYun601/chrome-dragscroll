@@ -3,8 +3,7 @@
  *
  * 核心能力：
  *  1. 当前屏内拖拽框选（调整选区宽高）
- *  2. 拖到视口/滚动容器边缘 → 自动滚动（上下左右四向），选区在文档坐标系中持续增长；
- *     拖动中也可直接用鼠标滚轮手动滚动，不必先拖到边缘
+ *  2. 拖动中滚动鼠标滚轮 → 手动滚动（上下左右），选区在文档坐标系中持续增长
  *  3. 容器感知：自动识别光标下真实的可滚动元素（任意嵌套 div），找不到则回退 window 滚动
  *  4. 释放后按「滚动 + 截屏 + 拼接」生成跨屏长图
  *
@@ -16,7 +15,7 @@
 
   // 内容脚本在已打开标签页里会跨“扩展重载”继续存活。用构建号区分版本，
   // 避免 chrome://extensions 重载后实际仍运行旧闭包（表现为“代码改了但行为没变”）。
-  const BUILD_ID = '2026-12-02.3-window-priority';
+  const BUILD_ID = '2026-12-02.5-wheel-only';
   const injectedBuild = window.__SCROLLSHOT_INJECTED__;
   if (injectedBuild === BUILD_ID) return;
   if (injectedBuild) {
@@ -45,8 +44,6 @@
   const COPY_CHUNK_BATCH = 8;         // 弹窗每次索取的分块数（8 × 192KB）
 
   const DEFAULTS = {
-    edgeMargin: 44,      // 边缘触发距离（px）
-    scrollSpeed: 800,    // 滚动速度（px/秒）
     settleDelay: 130,    // 滚动后稳定等待（ms）
     hideFixed: true,     // 截图时隐藏固定/悬浮元素
     filenamePrefix: 'screenshot',
@@ -61,8 +58,6 @@
   function normalizeSettings(raw = {}) {
     const value = raw && typeof raw === 'object' ? raw : {};
     return {
-      edgeMargin: boundedNumber(value.edgeMargin, 8, 200, DEFAULTS.edgeMargin),
-      scrollSpeed: boundedNumber(value.scrollSpeed, 100, 5000, DEFAULTS.scrollSpeed),
       settleDelay: boundedNumber(value.settleDelay, 0, 2000, DEFAULTS.settleDelay),
       hideFixed: value.hideFixed === true,
       filenamePrefix: String(value.filenamePrefix || DEFAULTS.filenamePrefix)
@@ -92,11 +87,7 @@
     startContent: null, // 按下点（文档坐标）
     curContent: null,   // 当前点（文档坐标）
     lastMouse: null,    // 最近鼠标位置（视口坐标）
-    autoScrollDir: { x: 0, y: 0 },
-    axis: null,         // 拖拽方向锁定：'v' 纵向长图 / 'h' 横向长图 / null 未锁定
     lastCaptureError: null, // 最近一次 captureVisibleTab 的真实错误（诊断用）
-    rafId: 0,
-    lastTs: 0,
     lastCanvas: null,   // 最近一次结果 canvas（保存/复制时按需取图）
     thumbUrl: null,     // 结果缩略图 objectURL（teardown 时回收）
     download: null,     // 当前 PNG 下载传输会话
@@ -447,16 +438,13 @@
     state.lastMouse = { x: e.clientX, y: e.clientY };
     state.dragging = true;
     state.resultMode = false;
-    state.axis = null; // 每次拖拽重新锁定方向
     els.layer.classList.add('ss-dragging');
     try { els.layer.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
 
     els.badge.style.display = 'flex';
     els.size.textContent = '0 × 0';
-    els.hint.textContent = '拖到边缘或滚动鼠标滚轮 · Esc 取消';
+    els.hint.textContent = '按住左键拖动 · 滚动鼠标滚轮 · Esc 取消';
     updateSelection();
-    state.lastTs = 0;
-    state.rafId = requestAnimationFrame(tick);
   }
 
   function onPointerMove(e) {
@@ -466,7 +454,6 @@
     state.lastMouse = { x: e.clientX, y: e.clientY };
     state.curContent.x = contentX(e.clientX);
     state.curContent.y = contentY(e.clientY);
-    updateAutoScroll();
     updateSelection();
   }
 
@@ -479,7 +466,6 @@
 
   function finishDrag(pointerId) {
     state.dragging = false;
-    cancelAnimationFrame(state.rafId);
     els.layer.classList.remove('ss-dragging');
     try { els.layer.releasePointerCapture(pointerId); } catch (err) { /* 忽略 */ }
 
@@ -490,7 +476,7 @@
     const tooSmall = w0 < 5 || h0 < 5;
     if (tooSmall) { teardown(); return; } // 视为取消
 
-    // 选区限制在容器内容范围内；自动滚动只延伸用户拖出的滚动方向。
+    // 选区限制在容器内容范围内；滚轮滚动只改变内容坐标，不改变手动拖出的宽高。
     let rect = {
       x: Math.min(state.startContent.x, state.curContent.x),
       y: Math.min(state.startContent.y, state.curContent.y),
@@ -509,84 +495,8 @@
     runCapture(session, rect);
   }
 
-  // 自动滚动主循环
-  function tick(ts) {
-    if (!state.dragging) return;
-    const dt = state.lastTs ? (ts - state.lastTs) / 1000 : 0.016;
-    state.lastTs = ts;
-    const sc = state.scroller;
-    let dir = state.autoScrollDir;
-    // 首次触发自动滚动时锁定方向：只滚一个方向，避免生成 2D 矩形长图。
-    // 不按手势提前锁，是为了保留「先横向拖动设定宽度、再纵向滚」的纵向自定义宽度用法。
-    if (!state.axis && (dir.x || dir.y)) {
-      if (dir.x && dir.y) {
-        state.axis = Math.abs(dir.y) >= Math.abs(dir.x) ? 'v' : 'h';
-      } else {
-        state.axis = dir.y ? 'v' : 'h';
-      }
-      // 锁定瞬间即显示方向，不必等下一次指针移动
-      if (els && els.hint) {
-        const pfx = state.axis === 'v' ? '纵向长图 · ' : '横向长图 · ';
-        if (els.hint.textContent.indexOf(pfx) !== 0) {
-          els.hint.textContent = pfx + els.hint.textContent;
-        }
-      }
-    }
-    if (state.axis === 'v') dir = { x: 0, y: dir.y };
-    if (state.axis === 'h') dir = { x: dir.x, y: 0 };
-    if (dir.x || dir.y) {
-      const nx = clamp(sc.scrollLeft + dir.x * dt, 0, sc.maxX);
-      const ny = clamp(sc.scrollTop + dir.y * dt, 0, sc.maxY);
-      sc.setScroll(nx, ny);
-      if (state.lastMouse) {
-        state.curContent.x = contentX(state.lastMouse.x);
-        state.curContent.y = contentY(state.lastMouse.y);
-      }
-      updateSelection();
-    }
-    state.rafId = requestAnimationFrame(tick);
-  }
-
-  // 光标在滚动区域边缘内的速度（正=向下/右，负=向上/左）
-  function edgeVelocity(pos, size, max) {
-    if (max <= 0) return 0;
-    const m = settings.edgeMargin;
-    if (pos >= size - m) {
-      return clamp((pos - (size - m)) / m, 0, 1) * settings.scrollSpeed;
-    }
-    if (pos <= m) {
-      return -clamp((m - pos) / m, 0, 1) * settings.scrollSpeed;
-    }
-    return 0;
-  }
-
-  function updateAutoScroll() {
-    const sc = state.scroller;
-    if (!sc || !state.lastMouse || !state.vb) {
-      state.autoScrollDir = { x: 0, y: 0 };
-      return;
-    }
-    const dx = state.lastMouse.x - state.vb.left;
-    const dy = state.lastMouse.y - state.vb.top;
-    let vx = edgeVelocity(dx, state.vb.width, sc.maxX);
-    let vy = edgeVelocity(dy, state.vb.height, sc.maxY);
-    // 锁定方向后只滚单轴：纵向长图禁横向滚，横向长图禁纵向滚
-    if (state.axis === 'v') vx = 0;
-    if (state.axis === 'h') vy = 0;
-    state.autoScrollDir = { x: vx, y: vy };
-    const dir = state.autoScrollDir;
-    let hint = '';
-    if (state.axis === 'v') hint += '纵向长图 · ';
-    else if (state.axis === 'h') hint += '横向长图 · ';
-    if (dir.y > 0) hint += '↓ 向下滚动中 ';
-    else if (dir.y < 0) hint += '↑ 向上滚动中 ';
-    if (dir.x > 0) hint += '→ 向右滚动中 ';
-    else if (dir.x < 0) hint += '← 向左滚动中 ';
-    els.hint.textContent = hint || '拖到边缘或滚动鼠标滚轮 · Esc 取消';
-  }
-
-  // 鼠标滚轮：选择模式下手动滚动页面/容器；拖动中滚动会同步延伸选区，
-  // 不再必须把光标拖到屏幕底部才能向下滚动。
+  // 鼠标滚轮：唯一的手动滚动入口；拖动中滚动会同步延伸选区，
+  // 不再依赖把光标拖到屏幕边缘触发自动滚动。
   function wheelDelta(e) {
     const unit = e.deltaMode === 1 ? 16 : (e.deltaMode === 2 ? Math.max(1, window.innerHeight) : 1);
     let dx = e.deltaX * unit;
@@ -614,11 +524,7 @@
     sc.setScroll(nx, ny);
 
     if (state.dragging && state.scroller && state.lastMouse) {
-      // 滚轮是显式输入：清掉边缘自动滚动的当前方向，避免光标停在边缘时
-      // 两者同时滚动、互相打架；下一次 pointermove 会重新计算边缘方向。
-      state.autoScrollDir = { x: 0, y: 0 };
-      const prefix = state.axis === 'v' ? '纵向长图 · ' : (state.axis === 'h' ? '横向长图 · ' : '');
-      if (els && els.hint) els.hint.textContent = prefix + '滚轮滚动中 · Esc 取消';
+      if (els && els.hint) els.hint.textContent = '滚轮滚动中 · Esc 取消';
       // 鼠标位置不变、内容滚动了：选区终点要换算到滚动后的内容坐标。
       // 不要用 wheel 事件的 clientX/clientY 覆盖 lastMouse——滚轮事件在原生滚动条
       // 附近可能带不同的坐标，会把选区右边缘突然拉回。
@@ -1355,7 +1261,6 @@
     }
     if (state.copy) state.copy = null; // 弹窗后续索取会失败并自行关闭
     stopKeepAlive();
-    if (state.rafId) cancelAnimationFrame(state.rafId);
     if (state.thumbUrl) { URL.revokeObjectURL(state.thumbUrl); state.thumbUrl = null; }
     if (host && host.parentNode) host.parentNode.removeChild(host);
     host = null;
@@ -1364,7 +1269,6 @@
     Object.assign(state, {
       dragging: false, resultMode: false, scroller: null, vb: null,
       startContent: null, curContent: null, lastMouse: null,
-      autoScrollDir: { x: 0, y: 0 }, rafId: 0, lastTs: 0,
       lastCanvas: null, thumbUrl: null, download: null, keepAlive: null, capturing: false,
       captureSession: null, dragOriginalScroll: null,
     });
@@ -1381,7 +1285,6 @@
       build: BUILD_ID,
       dragging: state.dragging,
       resultMode: state.resultMode,
-      axis: state.axis,
       hint: els.hint ? els.hint.textContent : '',
       container: sc ? (sc.isWindow ? 'window' : sc.el.tagName + '.' + String(sc.el.className).split(' ')[0]) : null,
       scrollLeft: sc ? Math.round(sc.scrollLeft) : 0,
@@ -1432,3 +1335,4 @@
     });
   }
 })();
+

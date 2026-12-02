@@ -62,7 +62,7 @@
     const rowsEl = document.getElementById('rows');
     let html = '';
     for (let i = 1; i <= 120; i++) {
-      html += '<div class="row"><b>需求 #' + i + '</b> — 这是一段足够长的需求描述文字，用于撑满高度、验证纵向自动滚动截取能否跨屏连续拼接。' +
+      html += '<div class="row"><b>需求 #' + i + '</b> — 这是一段足够长的需求描述文字，用于撑满高度、验证滚轮纵向滚动截取能否跨屏连续拼接。' +
               '创建人：开发小组，状态：进行中，优先级：高，计划完成日期：2026-08-' + (i % 28 + 1) + '。</div>';
     }
     rowsEl.innerHTML = html;

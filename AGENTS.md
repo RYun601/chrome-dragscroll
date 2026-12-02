@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-这是一个原生 JavaScript 编写的 Chrome Manifest V3 浏览器扩展，名称为“滚动截图 · 拖拽即滚”。核心能力是识别光标下的真实滚动容器，在拖拽到边缘时自动滚动，并将多个视口截图拼接为 PNG。
+这是一个原生 JavaScript 编写的 Chrome Manifest V3 浏览器扩展，名称为“滚动截图 · 拖拽即滚”。核心能力是识别光标下的真实滚动容器，拖动中通过鼠标滚轮控制滚动，并将多个视口截图拼接为 PNG。
 
 项目当前不使用 npm、打包器、框架或第三方运行时依赖。源码、测试页和图标均直接从扩展根目录加载。
 
@@ -10,7 +10,7 @@
 
 - `manifest.json`：MV3 清单、权限、Service Worker、快捷键和设置页声明。
 - `background.js`：注入 `content/content.js`，代理 `captureVisibleTab`、下载和运行时消息。
-- `content/content.js`：覆盖层、拖拽状态、滚动容器识别、边缘滚动、分块捕获和拼图。
+- `content/content.js`：覆盖层、拖拽状态、滚动容器识别、滚轮滚动、分块捕获和拼图。
 - `options.html` / `options.js`：设置页及 `chrome.storage.sync` 读写。
 - `test/*.html`：不安装扩展即可运行的交互式引擎测试页，通过 `window.__CAPTURE_TEST__` 跳过真实截屏。
 - `docs/design.md`：设计决策、问题根因、已知限制和历史验证记录。
@@ -30,7 +30,7 @@
 
 本项目没有 npm test 或自动化测试命令。修改后按变更范围执行：
 
-1. 用浏览器直接打开相关 `test/*.html`，验证拖拽、边缘自动滚动、窗口回退、嵌套容器和横向滚动；涉及容器识别时至少检查 `demo-page.html`、`perfect-scrollbar.html` 和 `capture-engine.html`。
+1. 用浏览器直接打开相关 `test/*.html`，验证拖拽、鼠标滚轮滚动、窗口回退、嵌套容器和横向滚动；涉及容器识别时至少检查 `demo-page.html`、`perfect-scrollbar.html` 和 `capture-engine.html`。
 2. 在 `chrome://extensions/` 开启开发者模式，加载项目根目录，验证工具栏按钮、`Alt+Shift+S`、`Esc`、设置页、保存 PNG 和复制图片。真实截屏链路必须在扩展环境中验证，测试页会跳过该步骤。
 3. 修改 JavaScript 后可使用 `node --check background.js`、`node --check content/content.js` 和 `node --check options.js` 做语法检查（若本机未安装 Node，则说明无法执行，不要为此引入运行时）。
 4. 修改图标生成逻辑后运行 `./build-icons.ps1`，确认三个 PNG 均存在且 manifest 中的路径有效。

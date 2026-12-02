@@ -63,7 +63,6 @@
         const startX = box.left + 60;
         const startY = box.top + 60;
         const endX = window.innerWidth - 1;
-        const endY = window.innerHeight - 2;
 
         layer.dispatchEvent(new PointerEvent('pointerdown', {
           bubbles: true, button: 0, pointerId: 41, clientX: startX, clientY: startY,
@@ -72,8 +71,15 @@
           bubbles: true, buttons: 1, pointerId: 41, clientX: endX, clientY: startY + 120,
         }));
         const atWidth = window.__scrollshotDebug();
+        // 新版取消边缘自动滚动：光标拖到底边也不应自行滚动。
         layer.dispatchEvent(new PointerEvent('pointermove', {
-          bubbles: true, buttons: 1, pointerId: 41, clientX: endX, clientY: endY,
+          bubbles: true, buttons: 1, pointerId: 41, clientX: endX, clientY: window.innerHeight - 2,
+        }));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (window.scrollY !== 0) throw new Error('取消边缘自动滚动后仍发生了自滚动：' + window.scrollY);
+
+        layer.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, deltaY: 500, clientX: endX, clientY: startY + 120,
         }));
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const scrolled = window.__scrollshotDebug();
@@ -85,10 +91,10 @@
         if (atWidth.selW <= inner.clientWidth) {
           throw new Error('选区宽度被内部容器限制：' + atWidth.selW + ' <= ' + inner.clientWidth);
         }
-        if (pageY <= 0) throw new Error('window 未发生边缘滚动');
+        if (pageY <= 0) throw new Error('window 未发生滚轮滚动');
 
         layer.dispatchEvent(new PointerEvent('pointerup', {
-          bubbles: true, button: 0, pointerId: 41, clientX: endX, clientY: endY,
+          bubbles: true, button: 0, pointerId: 41, clientX: endX, clientY: startY + 120,
         }));
         result.className = 'pass';
         result.textContent = 'PASS\n容器: ' + atWidth.container +

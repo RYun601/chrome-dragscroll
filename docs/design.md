@@ -22,7 +22,7 @@
 
 - 按下瞬间，通过 `document.elementsFromPoint` 找到光标下真正的可滚动元素（任意嵌套 div，纵向/横向均可），对其执行滚动；
 - 找不到局部滚动容器时回退到 `window` 滚动；
-- 拖拽到容器/视口边缘 → 自动滚动（上下左右四向），选区在文档坐标系中持续增长；
+- 拖动中滚动鼠标滚轮 → 手动滚动（上下左右），选区在文档坐标系中持续增长；
 - 释放后按「滚动 + 截屏 + 拼接」的方式生成跨屏长图。
 
 ### 滚动容器识别（findScroller）
@@ -41,7 +41,7 @@
 - 内容脚本用 **Shadow DOM** 承载覆盖层，避免被页面样式污染。
 - 覆盖层视觉（2026-08-11 优化）：柔和暗色遮罩（`.ss-layer` `rgba(15,23,42,.12)` + 选区外 `rgba(15,23,42,.30)`）；选区框为圆角蓝框 + 四角手柄 + 微光晕；悬浮信息卡为玻璃拟态（白底半透明 + `backdrop-filter: blur`），突出显示尺寸 + 提示；另有跟随选区右下角的尺寸浮标（超出视口自动夹紧）。
 - 滚动容器抽象：`window` 与元素两种 scroller 统一接口（`scrollLeft/Top`、`maxX/Y`、`viewBox`）。
-- 选区坐标模型：文档坐标 = 视口坐标 + 容器滚动偏移；自动滚动时在 rAF 里累加，选区随内容增长。
+- 选区坐标模型：文档坐标 = 视口坐标 + 容器滚动偏移；滚轮滚动后换算选区终点，选区随内容增长。
 - 拼合：按容器 client 尺寸分块滚动并 `chrome.tabs.captureVisibleTab`，按设备像素比裁剪后画到目标 canvas。
 - 固定/悬浮元素：**首块瓦片保留**与容器视框重叠的 `fixed/sticky` 元素（侧栏/顶栏至少出现一次），从第二块瓦片起临时 `visibility:hidden`，完成后恢复；单块瓦片不隐藏。这样既避免长图里重复出现页头/侧栏，也不会让整窗口截图丢失导航。
 - **产出**：保存 PNG（`chrome.downloads`）+ 复制剪贴板（`navigator.clipboard` + `ClipboardItem`），**默认手动**：截图完成后在结果面板点按钮才保存/复制，不自动弹窗；「复制」仅在安全上下文（HTTPS/localhost）时显示。
@@ -194,7 +194,7 @@ DataTables 插件（`FixedColumns`）会在表格左侧生成**主表的克隆�
 
 ## 体验目标
 
-- 点图标即进入框选，拖到边缘自动滚，松手出图。
+- 点图标即进入框选，拖动中滚轮滚动，松手出图。
 - 结果面板：缩略图 + 尺寸 + 保存/复制/关闭。
 - Esc 随时取消。
 
@@ -460,17 +460,49 @@ window.__SCROLLSHOT_INJECTED__ = true;
 
 ### 修复
 
-- 引入 `BUILD_ID = '2026-12-02.3-window-priority'`，`__SCROLLSHOT_INJECTED__` 从 boolean 改为构建号；
+- 引入 `BUILD_ID = '2026-12-02.5-wheel-only'`，`__SCROLLSHOT_INJECTED__` 从 boolean 改为构建号；
 - 覆盖层宿主增加 `data-ss-build`，`__scrollshotDebug()` 增加 `build`，便于确认当前实际运行的构建；
 - 带 `instanceToken` 的版本支持热升级：旧实例先 `__scrollshotStop()`，再替换 token；旧 runtime 监听器检查 token 后忽略后续消息，避免双覆盖层；
 - 历史 boolean 版本无法安全移除旧监听器，检测到后设置 `window.__SCROLLSHOT_NEEDS_REFRESH__ = true` 并在控制台提示刷新页面；
-- `manifest.json` 版本提升到 `0.1.4`；README 增加“更新扩展后刷新目标页面”的说明。
+- `manifest.json` 版本提升到 `0.1.5`；README 增加“更新扩展后刷新目标页面”的说明。
 
 ### 验证
 
 - 空白页注入当前脚本：`__SCROLLSHOT_INJECTED__`、宿主 `data-ss-build`、debug.build 均为当前构建，宿主数量 1；
 - 同页注入下一个构建号：旧实例清理、新实例接管，宿主数量仍为 1；
 - 先注入历史 boolean 版本再注入当前版本：`needsRefresh=true`，不会生成第二个宿主；
-- GitHub 仓库页 1920×1080 等效视口复现：容器 `window`，live 宽度 1727，向下自动滚动后宽度始终 1727，`drag-end.rect.w=1727`；
+- GitHub 仓库页 1920×1080 等效视口复现：容器 `window`，live 宽度 1727，滚轮滚动后宽度始终 1727，`drag-end.rect.w=1727`；
 - `window-preference`、`selection-clamp`、`selection-width/height`、`capture-cancel`、`capture-budget` 回归页 PASS；
 - `node --test test/reliability-contract.test.js` 12/12 通过。
+
+## 2026-12-02 移除边缘自动滚动，滚轮成为唯一滚动入口
+
+### 决策
+
+边缘自动滚动与整窗选区/内部容器宽度问题反复冲突，用户明确改为：**拖动过程中只用鼠标滚轮控制滚动，拖到屏幕边缘不再自动滚动。**
+这样选区宽度完全由手动拖拽决定，不会因为边缘滚动的 scroller 选择或内容边界变化而突然回缩。
+
+### 实现
+
+- 删除 `tick()`、`edgeVelocity()`、`updateAutoScroll()`、`state.autoScrollDir`、`state.axis`、`state.rafId`、`state.lastTs`；
+- `onPointerDown` 不再启动 rAF 自动滚动，只保留拖拽框选；
+- `onPointerMove` 只更新选区终点；
+- `onWheel` 成为唯一滚动入口：先在 `contentX/contentY` 中夹紧到内容边界，再把内容滚动换算为选区变化；
+- 提示文案改为「按住左键拖动 · 滚动鼠标滚轮 · Esc 取消」「滚轮滚动中 · Esc 取消」；
+- 删除设置项「边缘触发距离」「滚动速度」及对应默认值/归一化逻辑；
+- `manifest.json` 版本提升到 **0.1.5**。
+
+### 验证
+
+- `test/selection-width-regression.html`：滚轮纵向滚动后选区宽度保持 100，PASS；
+- `test/selection-height-regression.html`：滚轮横向滚动后选区高度保持 100，PASS；
+- `test/window-preference.html`：光标停在底边 300ms 不自滚动；滚轮后 `window.scrollY=500`，容器仍为 `window`，PASS；
+- `selection-clamp`、`capture-cancel`、`capture-budget` 回归页 PASS；
+- `node --check content/content.js`、`node --check options.js` 通过；
+- `node --test test/reliability-contract.test.js` 12/12 通过。
+
+### 已知取舍
+
+- 不再支持「拖到边缘自动滚」；长距离滚动需要持续滚轮。
+- 滚轮可横纵双向滚动，选区可能变成 2D 网格；长图拼接仍按行列瓦片处理，超大选区请缩小范围。
+
