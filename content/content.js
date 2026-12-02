@@ -386,8 +386,16 @@
   }
 
   // ---------- 拖拽引擎 ----------
-  function contentX(clientX) { return state.scroller.scrollLeft + (clientX - state.vb.left); }
-  function contentY(clientY) { return state.scroller.scrollTop + (clientY - state.vb.top); }
+  // 选区坐标限制在滚动内容范围内。否则光标拖到窗口右侧的原生滚动条区域时，
+  // live 选区会超出 contentW，松手后才被 finishDrag 夹紧，表现为右侧突然缩回。
+  function contentX(clientX) {
+    const sc = state.scroller;
+    return clamp(sc.scrollLeft + (clientX - state.vb.left), 0, sc.contentW);
+  }
+  function contentY(clientY) {
+    const sc = state.scroller;
+    return clamp(sc.scrollTop + (clientY - state.vb.top), 0, sc.contentH);
+  }
 
   function onPointerDown(e) {
     if (state.resultMode) return; // 结果面板打开时忽略
@@ -577,7 +585,8 @@
       const prefix = state.axis === 'v' ? '纵向长图 · ' : (state.axis === 'h' ? '横向长图 · ' : '');
       if (els && els.hint) els.hint.textContent = prefix + '滚轮滚动中 · Esc 取消';
       // 鼠标位置不变、内容滚动了：选区终点要换算到滚动后的内容坐标。
-      state.lastMouse = { x: e.clientX, y: e.clientY };
+      // 不要用 wheel 事件的 clientX/clientY 覆盖 lastMouse——滚轮事件在原生滚动条
+      // 附近可能带不同的坐标，会把选区右边缘突然拉回。
       state.curContent.x = contentX(state.lastMouse.x);
       state.curContent.y = contentY(state.lastMouse.y);
       updateSelection();

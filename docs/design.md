@@ -381,3 +381,43 @@ DataTables 插件（`FixedColumns`）会在表格左侧生成**主表的克隆�
 固定侧栏在长图中只出现在首屏；页面为侧栏预留的 240px 列在后续瓦片中仍是页面背景空白。
 如果用户希望完全去掉这列空白，可从内容区开始框选，或后续增加“裁剪到内容区 / 填充侧栏背景”的选项；
 不建议为了填满而重复导航内容。
+
+## 2026-12-02 选区右侧回缩修复（追加）
+
+### 现象
+
+选定整个屏幕宽度后，向下拖到屏幕边缘，松手时选区/成图右侧会突然缩回一段；
+该段宽度与本机 Chrome 的原生纵向滚动条宽度一致（测试环境 innerWidth=1862、clientWidth=1848，
+差 14px）。
+
+### 根因
+
+1. `contentX()` / `contentY()` 直接返回 `scrollLeft + (clientX - vb.left)`，没有限制在滚动内容范围内。
+   光标拖到窗口最右侧的原生滚动条区域时，live 选区可以算到 `window.innerWidth`（1862）。
+2. 覆盖层宽度等于 `clientWidth`（1848），右侧滚动条区域不在覆盖层内；live 选区本来就被视觉裁剪。
+3. `finishDrag()` 才用 `sc.contentW`（window 下为 `scrollWidth`，不含滚动条）夹紧 `rect.w`，
+   于是 live 宽度 1851 → drag-end 宽度 1838，视觉上右侧跳回 13px。
+4. `onWheel()` 之前会用 wheel 事件的 `clientX/clientY` 覆盖 `lastMouse`；光标在原生滚动条附近时
+   坐标可能不同，也会把选区右边缘突然拉回。
+
+### 修复
+
+- `contentX()` / `contentY()` 直接用 `clamp(..., 0, sc.contentW/contentH)`，让 live 选区、
+  `drag-end` 和最终 canvas 使用同一个内容边界；拖到滚动条/页面外时选区停在可截取内容边缘，不再松手跳变。
+- `onWheel()` 不再用 wheel 事件坐标覆盖 `lastMouse`，只按当前鼠标位置换算滚动后的内容坐标。
+- 单测/回归页：`test/selection-clamp-regression.html`。
+
+### 验证记录
+
+- `test/selection-clamp-regression.html`：`innerWidth=1862`、`clientWidth/scrollWidth=1848`，
+  从 x=10 拖到 x=1861，PASS：live 宽度 **1838**、`drag-end.rect.w` **1838**，右侧无回缩。
+- 全宽拖拽 + 滚轮：选区宽度保持 1838；滚轮在内容区正常更新选区高度。
+- `node --check content/content.js` 通过；`selection-width/height`、`capture-cancel`、
+  `capture-budget` 回归页 PASS；`node --test test/reliability-contract.test.js` 12/12 通过。
+- 说明：窗口原生滚动条不属于页面可截取内容，选区宽度以 `clientWidth/scrollWidth` 为上限；
+  如果要把滚动条区域也计入，需要改为覆盖滚动条并接受成图右侧空白，不建议。
+
+### 已知取舍
+
+- 原生滚动条区域不可被选入截图；选区右边缘停在内容边界（页面可视区的右侧内边缘）。
+- 如果后续需要在“整个窗口含滚动条”语义下截图，应单独设计窗口级合成，而不是放宽 `contentW`。
