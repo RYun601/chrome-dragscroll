@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>窗口优先回归测试（window 可滚动 + 内部容器）</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { min-height: 3200px; font: 14px system-ui, sans-serif; background: #eef2f7; }
+  #inner {
+    position: absolute; left: 180px; top: 120px; width: 700px; height: 500px;
+    overflow: auto; background: #fff; border: 1px solid #94a3b8; padding: 16px;
+  }
+  #innerContent {
+    height: 2200px;
+    background: repeating-linear-gradient(#fff 0 39px, #e2e8f0 40px);
+  }
+  #sidebar {
+    position: absolute; right: 0; top: 0; width: 300px; min-height: 100vh;
+    background: #fff; border-left: 1px solid #e5e7eb; padding: 20px;
+  }
+  #sidebar h3 { margin: 0 0 12px; font-size: 15px; }
+  #sidebar ul { margin: 0; padding-left: 18px; color: #475569; line-height: 1.8; }
+  #result {
+    position: fixed; left: 16px; bottom: 16px; z-index: 2; max-width: 620px;
+    padding: 10px 12px; border-radius: 8px; background: #fff;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, .15);
+    white-space: pre-wrap; font: 12px/1.6 ui-monospace, Consolas, monospace;
+  }
+  .pass { color: #15803d; }
+  .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+  <div id="inner"><div id="innerContent"></div></div>
+  <aside id="sidebar">
+    <h3>右侧栏</h3>
+    <ul>
+      <li>整窗截图应包含此区域</li>
+      <li>window 可滚动时优先 window</li>
+      <li>内部容器仍可作为兜底</li>
+    </ul>
+  </aside>
+  <div id="result">测试准备中…</div>
+
+  <script>window.__CAPTURE_TEST__ = true;</script>
+  <script src="../content/content.js"></script>
+  <script>
+    (async () => {
+      const result = document.getElementById('result');
+      const fail = (message) => {
+        result.className = 'fail';
+        result.textContent = 'FAIL\n' + message;
+      };
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const host = document.querySelector('#__scrollshot-host__');
+        const layer = host && host.shadowRoot && host.shadowRoot.querySelector('.ss-layer');
+        if (!layer) throw new Error('覆盖层未启动');
+
+        const inner = document.getElementById('inner');
+        const box = inner.getBoundingClientRect();
+        const startX = box.left + 60;
+        const startY = box.top + 60;
+        const endX = window.innerWidth - 1;
+
+        layer.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, button: 0, pointerId: 41, clientX: startX, clientY: startY,
+        }));
+        layer.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, buttons: 1, pointerId: 41, clientX: endX, clientY: startY + 120,
+        }));
+        const atWidth = window.__scrollshotDebug();
+        // 新版取消边缘自动滚动：光标拖到底边也不应自行滚动。
+        layer.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, buttons: 1, pointerId: 41, clientX: endX, clientY: window.innerHeight - 2,
+        }));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (window.scrollY !== 0) throw new Error('取消边缘自动滚动后仍发生了自滚动：' + window.scrollY);
+
+        layer.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, deltaY: 500, clientX: endX, clientY: startY + 120,
+        }));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const scrolled = window.__scrollshotDebug();
+        const pageY = window.scrollY;
+
+        if (atWidth.container !== 'window' || scrolled.container !== 'window') {
+          throw new Error('window 可滚动时未优先整窗：' + scrolled.container);
+        }
+        if (atWidth.selW <= inner.clientWidth) {
+          throw new Error('选区宽度被内部容器限制：' + atWidth.selW + ' <= ' + inner.clientWidth);
+        }
+        if (pageY <= 0) throw new Error('window 未发生滚轮滚动');
+
+        layer.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true, button: 0, pointerId: 41, clientX: endX, clientY: startY + 120,
+        }));
+        result.className = 'pass';
+        result.textContent = 'PASS\n容器: ' + atWidth.container +
+          '\n选区宽度: ' + atWidth.selW + '（内部容器 ' + inner.clientWidth + '）' +
+          '\nwindow.scrollY: ' + Math.round(pageY);
+      } catch (error) {
+        fail(error.message || String(error));
+      }
+    })();
+  </script>
+</body>
+</html>

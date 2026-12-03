@@ -35,22 +35,21 @@
         const rect = scroller.getBoundingClientRect();
         const x = rect.left + 80;
         const y = rect.top + 80;
-        const edgeY = rect.bottom - 2;
         layer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }));
-        layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 1, pointerId: 1, clientX: x + 100, clientY: y }));
-        layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 1, pointerId: 1, clientX: x + 100, clientY: edgeY }));
+        layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 1, pointerId: 1, clientX: x + 100, clientY: y + 100 }));
+        layer.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, deltaY: 300, clientX: x + 100, clientY: y + 100,
+        }));
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const debug = window.__scrollshotDebug();
-        if (debug.axis !== 'v') throw new Error('未锁定纵向自动滚动');
-        if (scroller.scrollTop <= 0) throw new Error('未发生纵向滚动');
-        layer.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1, clientX: x + 100, clientY: edgeY }));
+        if (scroller.scrollTop <= 0) throw new Error('滚轮未发生纵向滚动');
+        layer.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, pointerId: 1, clientX: x + 100, clientY: y + 100 }));
         const event = window.__scrollshotEvents.find((item) => item.ev === 'drag-end');
         if (!event) throw new Error('未产生 drag-end 事件');
         if (Math.abs(event.rect.w - 100) > 2) {
           throw new Error('期望宽度 100，实际为 ' + event.rect.w + '（内容宽度 ' + scroller.scrollWidth + '）');
         }
         result.className = 'pass';
-        result.textContent = 'PASS\n纵向滚动后选区宽度保持为 ' + event.rect.w;
+        result.textContent = 'PASS\n滚轮纵向滚动后选区宽度保持为 ' + event.rect.w;
       } catch (error) {
         fail(error.message || String(error));
       }

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>选区宽度夹紧回归测试</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font: 14px system-ui, sans-serif; background: #f5f6f8; }
+  #content {
+    min-height: 3200px;
+    background: repeating-linear-gradient(#fff 0 47px, #e5e7eb 48px);
+  }
+  #result {
+    position: fixed; left: 16px; top: 16px; z-index: 2;
+    padding: 10px 12px; border-radius: 8px; background: #fff;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, .15);
+    white-space: pre-wrap; font: 12px/1.6 ui-monospace, Consolas, monospace;
+  }
+  .pass { color: #15803d; }
+  .fail { color: #b91c1c; }
+</style>
+</head>
+<body>
+  <div id="content"></div>
+  <div id="result">测试准备中…</div>
+
+  <script>window.__CAPTURE_TEST__ = true;</script>
+  <script src="../content/content.js"></script>
+  <script>
+    (async () => {
+      const result = document.getElementById('result');
+      const fail = (message) => {
+        result.className = 'fail';
+        result.textContent = 'FAIL\n' + message;
+      };
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const host = document.querySelector('#__scrollshot-host__');
+        const layer = host && host.shadowRoot && host.shadowRoot.querySelector('.ss-layer');
+        if (!layer) throw new Error('覆盖层未启动');
+
+        // 拖到窗口右侧的原生滚动条区域（clientX 可能大于 contentW）。
+        // 修复前 live 选区会超过 contentW，松手后才被 finishDrag 夹紧，右侧跳一下。
+        const startX = 10;
+        const endX = window.innerWidth - 1;
+        const y = 180;
+        const contentW = document.documentElement.scrollWidth;
+        const expected = Math.min(contentW, endX) - startX;
+
+        layer.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, button: 0, pointerId: 31, clientX: startX, clientY: y,
+        }));
+        layer.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, buttons: 1, pointerId: 31, clientX: endX, clientY: y + 120,
+        }));
+        const live = window.__scrollshotDebug().selW;
+        layer.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true, button: 0, pointerId: 31, clientX: endX, clientY: y + 120,
+        }));
+        const dragEnd = (window.__scrollshotEvents || []).find((item) => item.ev === 'drag-end');
+        if (!dragEnd) throw new Error('未产生 drag-end 事件');
+
+        if (Math.abs(live - expected) > 1) {
+          throw new Error('live 选区宽度 ' + live + ' 未夹紧到内容宽度 ' + expected);
+        }
+        if (Math.abs(dragEnd.rect.w - live) > 1) {
+          throw new Error('松手后宽度从 ' + live + ' 跳到 ' + dragEnd.rect.w);
+        }
+
+        result.className = 'pass';
+        result.textContent = 'PASS\nlive 宽度 ' + live + '，drag-end 宽度 ' + dragEnd.rect.w + '，无右侧回缩';
+      } catch (error) {
+        fail(error.message || String(error));
+      }
+    })();
+  </script>
+</body>
+</html>

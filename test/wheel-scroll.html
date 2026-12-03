@@ -26,7 +26,7 @@
 </style>
 </head>
 <body>
-  <div class="bar">滚轮 / 平滑滚动回归测试 <small>按住左键拖动后：滚轮可滚动；拖到底边 1 秒应推进约 800px，而不是几十 px</small></div>
+  <div class="bar">滚轮 / 平滑滚动回归测试 <small>按住左键拖动后，滚轮应每次按 delta 即时推进；拖到边缘不再自动滚动</small></div>
   <div id="readout">等待引擎启动…</div>
   <div id="rows"></div>
 
@@ -34,7 +34,7 @@
     const rows = document.getElementById('rows');
     let html = '';
     for (let i = 1; i <= 320; i++) {
-      html += '<div class="row"><b>第 ' + i + ' 行</b> — 用于验证滚轮手动滚动和 :root{scroll-behavior:smooth} 下的自动滚动速度。' +
+      html += '<div class="row"><b>第 ' + i + ' 行</b> — 用于验证滚轮手动滚动和 :root{scroll-behavior:smooth} 下的即时滚动。' +
         '这一行需要足够长，保证页面高度超过一屏。</div>';
     }
     rows.innerHTML = html;
@@ -57,7 +57,7 @@
         'scrollTop: <span class="ok">' + dbg.scrollTop + '</span> / maxY ' + dbg.maxY + '<br>' +
         '选区: ' + dbg.selW + ' × ' + dbg.selH + '（拖动中: ' + dbg.dragging + '）<br>' +
         '最近 100ms 滚动: <span class="warn">' + (delta > 0 ? '+' + delta : delta) + ' px</span><br>' +
-        '滚轮后应立即变化；拖到底边应约 80px/100ms。';
+        '滚轮后应立即变化；拖到边缘不应再自动滚动。';
     }, 100);
   </script>
 

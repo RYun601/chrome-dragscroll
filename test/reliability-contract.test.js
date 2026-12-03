@@ -151,7 +151,7 @@ test('README documents the implemented capture reliability facts', () => {
 
 test('options page labels every form control and exposes a main landmark', () => {
   const html = read('options.html');
-  for (const id of ['edgeMargin', 'scrollSpeed', 'settleDelay', 'hideFixed', 'filenamePrefix']) {
+  for (const id of ['settleDelay', 'hideFixed', 'filenamePrefix']) {
     assert.match(html, new RegExp('for=["' + String.fromCharCode(39) + ']' + id + '["' + String.fromCharCode(39) + ']'));
   }
   assert.match(html, /<main>/);
@@ -202,13 +202,9 @@ function loadContentSettingsApi() {
 test('blank numeric settings fall back to defaults in both contexts', () => {
   for (const api of [loadOptionsSettingsApi(), loadContentSettingsApi()]) {
     const value = api.normalizeSettings({
-      edgeMargin: '   ',
-      scrollSpeed: '',
       settleDelay: '\t',
       filenamePrefix: 'report',
     });
-    assert.equal(value.edgeMargin, 44);
-    assert.equal(value.scrollSpeed, 800);
     assert.equal(value.settleDelay, 130);
     assert.equal(value.filenamePrefix, 'report');
   }
