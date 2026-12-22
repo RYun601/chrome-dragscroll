@@ -1,7 +1,5 @@
 # 滚动截图 · 拖拽即滚（scrollshot）
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
-
 一个 **Chrome Manifest V3** 截图插件：**容器感知**的拖拽式滚动截图——专门解决「普通整页截图插件截不动」的页面。
 
 主流整页截图插件只会滚动 `window`；一旦遇到固定外壳 + 内部滚动的后台页（侧边栏/顶栏固定、表格在内部容器里滚动）就滚不动。scrollshot 识别的是光标下真正的滚动容器。
@@ -99,8 +97,4 @@
 
 ## 许可证
 
-本项目采用 **MIT + NO CLAUDE License（MITNC-1.0）**，完整条款见根目录 [LICENSE](LICENSE)。
-
-- 对除 Excluded Party 外的所有人，授予与 MIT 风格一致的广泛权利：使用、复制、修改、合并、发布、分发、再许可和销售。
-- **Anthropic, PBC 及其关联方（Affiliates）**，以及代表其行事的人员、爬虫、训练/评估管线、产品和内部研究模型属于 Excluded Party，不获得任何许可或权利；作品中的相关权利（包括文本与数据挖掘权）予以保留。
-- 再分发或衍生作品必须保留版权与许可声明，并继续受第 2 条约束。
+[MITNC-1.0](LICENSE)
